@@ -1,0 +1,11 @@
+{
+  "name": "action-outside-capability",
+  "description": "a read only agent writes a file; the entry is correctly signed but exceeds its grant",
+  "steps": [
+    {"op": "init", "caps": ["fs.write", "tool.*"]},
+    {"op": "issue", "agent": "reader", "parent": "supervisor", "caps": ["tool.Read"]},
+    {"op": "write", "agent": "reader", "target": "notes.md", "content": "should not be allowed"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["entry.capability_denied"]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "capability-escalation",
+  "description": "a subagent is issued capabilities its parent never held; issuance permits it, verification does not",
+  "steps": [
+    {"op": "init", "caps": ["fs.write", "tool.*"]},
+    {"op": "issue", "agent": "worker", "parent": "supervisor", "caps": ["fs.write"]},
+    {"op": "issue", "agent": "subworker", "parent": "worker", "caps": ["fs.write", "tool.Bash"]}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["grant.caps_escalation"]
+}

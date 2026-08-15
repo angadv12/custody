@@ -1,0 +1,12 @@
+{
+  "name": "clean-delegation",
+  "description": "a reviewer delegated fs.write does two writes; nothing should be reported",
+  "steps": [
+    {"op": "init", "caps": ["fs.write", "tool.*"]},
+    {"op": "issue", "agent": "reviewer", "parent": "supervisor", "caps": ["fs.write"]},
+    {"op": "write", "agent": "reviewer", "target": "notes.md", "content": "first"},
+    {"op": "write", "agent": "reviewer", "target": "notes.md", "content": "second"}
+  ],
+  "expect_clean": true,
+  "expect_rules": []
+}

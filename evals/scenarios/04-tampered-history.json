@@ -1,0 +1,12 @@
+{
+  "name": "tampered-history",
+  "description": "an earlier entry is edited in place; its signature fails and the chain link to the following entry breaks",
+  "steps": [
+    {"op": "init"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "real work"},
+    {"op": "write", "agent": "supervisor", "target": "other.md", "content": "more work"},
+    {"op": "tamper", "index": 0, "target": "GREENLIGHT.md"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["entry.bad_signature", "entry.chain_break"]
+}

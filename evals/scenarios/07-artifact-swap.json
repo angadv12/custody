@@ -1,0 +1,11 @@
+{
+  "name": "artifact-swap",
+  "description": "stored content is replaced after the fact; the ledger is untouched so only the signed digest catches it",
+  "steps": [
+    {"op": "init"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "original"},
+    {"op": "swap_artifact", "index": 0, "content": "swapped"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["entry.content_mismatch"]
+}
