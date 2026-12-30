@@ -1,18 +1,26 @@
 // package verify checks a workspace offline
 //
 // this is the whole point of the project: verification touches no network, no
-// model and no running agent. it needs the registry, the ledger and the object
-// store, and nothing else. an auditor who receives those three directories a
-// year from now can reach the same verdict
+// model and no running agent. it needs the registry, the ledger, the object
+// store, and the revocation and checkpoint logs if there are any. an auditor who
+// receives those files a year from now can reach the same verdict
+//
+// files inside the workspace cannot show that the newest entries, or the logs
+// themselves, were deleted. an external witness checkpoint can, so an auditor
+// who has one should pass it in Options
 package verify
 
 import (
 	"crypto/ed25519"
+	"fmt"
+	"path/filepath"
 
 	"github.com/angadv12/custody/internal/cas"
+	"github.com/angadv12/custody/internal/checkpoint"
 	"github.com/angadv12/custody/internal/envelope"
 	"github.com/angadv12/custody/internal/identity"
 	"github.com/angadv12/custody/internal/ledger"
+	"github.com/angadv12/custody/internal/merkle"
 )
 
 // rule names are stable identifiers so tests and eval fixtures can assert on
@@ -36,6 +44,18 @@ const (
 	RuleObjectMissing     = "entry.object_missing"
 	RuleContentMismatch   = "entry.content_mismatch"
 	RuleCapabilityDenied  = "entry.capability_denied"
+	RuleAgentRevoked      = "entry.agent_revoked"
+	RuleGrantExpired      = "entry.grant_expired"
+
+	RuleRevocationBadSignature = "revocation.bad_signature"
+	RuleRevocationUnauthorized = "revocation.unauthorized"
+
+	RuleCheckpointBadSignature = "checkpoint.bad_signature"
+	RuleCheckpointKeyMismatch  = "checkpoint.key_mismatch"
+	RuleCheckpointTruncation   = "checkpoint.truncation"
+	RuleCheckpointRootMismatch = "checkpoint.root_mismatch"
+	RuleCheckpointHeadMismatch = "checkpoint.head_mismatch"
+	RuleCheckpointInconsistent = "checkpoint.inconsistent"
 )
 
 // maxDelegationDepth bounds the parent walk so a cyclic registry cannot hang
@@ -51,18 +71,45 @@ type Finding struct {
 }
 
 // Report is the verdict for one workspace
+//
+// Checkpoints and Revocations count only the ones that passed every check of
+// their own, with the external witness counted as one more checkpoint. any that
+// did not pass appear in Findings
 type Report struct {
-	Entries  int       `json:"entries"`
-	Agents   int       `json:"agents"`
-	Trusted  int       `json:"trusted_agents"`
-	Findings []Finding `json:"findings"`
+	Entries     int       `json:"entries"`
+	Agents      int       `json:"agents"`
+	Trusted     int       `json:"trusted_agents"`
+	MerkleRoot  string    `json:"merkle_root,omitempty"`
+	Checkpoints int       `json:"checkpoints,omitempty"`
+	Revocations int       `json:"revocations,omitempty"`
+	Findings    []Finding `json:"findings"`
+}
+
+// Options selects the evidence beyond the registry, ledger and object store
+type Options struct {
+	// Checkpoints is the workspace's checkpoint log; nil skips it
+	Checkpoints *checkpoint.Store
+
+	// WitnessPath is a checkpoint file kept outside the workspace; empty means
+	// there is none. a witness that was asked for and cannot be read is an
+	// error, never a pass
+	WitnessPath string
 }
 
 // OK reports whether the workspace verified clean
 func (r Report) OK() bool { return len(r.Findings) == 0 }
 
-// Run verifies grants first, then the action chain
+// Run verifies a workspace using only the files inside it. a workspace that
+// was never checkpointed has no checkpoint log, which is not a finding
 func Run(ids *identity.Store, lg *ledger.Ledger, objs *cas.Store) (Report, error) {
+	return RunWithOptions(ids, lg, objs, Options{
+		Checkpoints: &checkpoint.Store{Path: filepath.Join(ids.Root, "checkpoints.jsonl")},
+	})
+}
+
+// RunWithOptions verifies grants, then revocations, then the action chain, then
+// the checkpoints over that chain. each stage relies on the ones before it
+func RunWithOptions(ids *identity.Store, lg *ledger.Ledger, objs *cas.Store, opts Options) (Report, error) {
 	grants, err := ids.All()
 	if err != nil {
 		return Report{}, err
@@ -72,10 +119,32 @@ func Run(ids *identity.Store, lg *ledger.Ledger, objs *cas.Store) (Report, error
 		return Report{}, err
 	}
 
-	rep := Report{Entries: len(entries), Agents: len(grants)}
+	revocations, err := ids.Revocations()
+	if err != nil {
+		return Report{}, err
+	}
+	var checkpoints []checkpoint.SignedCheckpoint
+	if opts.Checkpoints != nil {
+		if checkpoints, err = opts.Checkpoints.All(); err != nil {
+			return Report{}, err
+		}
+	}
+	var witness *checkpoint.SignedCheckpoint
+	if opts.WitnessPath != "" {
+		sc, err := new(checkpoint.Store).ReadWitness(opts.WitnessPath)
+		if err != nil {
+			return Report{}, fmt.Errorf("verify: external witness: %w", err)
+		}
+		witness = &sc
+	}
+
+	leaves := merkle.EnvelopeLeaves(entries)
+	rep := Report{Entries: len(entries), Agents: len(grants), MerkleRoot: merkle.RootHex(leaves)}
 	byID, trusted := checkGrants(grants, &rep)
 	rep.Trusted = len(trusted)
-	checkEntries(entries, byID, trusted, objs, &rep)
+	revoked := checkRevocations(revocations, byID, trusted, &rep)
+	checkEntries(entries, byID, trusted, revoked, objs, &rep)
+	checkCheckpoints(checkpoints, witness, entries, leaves, byID, trusted, &rep)
 	return rep, nil
 }
 
@@ -190,9 +259,10 @@ func walkToRoot(id string, byID map[string]identity.SignedGrant, valid map[strin
 	return false
 }
 
-func checkEntries(entries []envelope.Envelope, byID map[string]identity.SignedGrant, trusted map[string]bool, objs *cas.Store, rep *Report) {
+func checkEntries(entries []envelope.Envelope, byID map[string]identity.SignedGrant, trusted map[string]bool, revoked map[string]uint64, objs *cas.Store, rep *Report) {
 	prevHash := envelope.GenesisHash
 	var prevSeq uint64
+	chains := make(map[string][]identity.Grant)
 
 	for _, e := range entries {
 		a := e.Action
@@ -226,14 +296,75 @@ func checkEntries(entries []envelope.Envelope, byID map[string]identity.SignedGr
 			continue
 		}
 
-		if want := requiredCap(a); want != "" && !identity.CapAllowed(sg.Grant.Caps, want) {
-			rep.add(Finding{Seq: a.Seq, Agent: a.AgentID, Rule: RuleCapabilityDenied,
-				Detail: "action requires capability " + want})
+		chain, ok := chains[a.AgentID]
+		if !ok {
+			chain = grantChain(a.AgentID, byID)
+			chains[a.AgentID] = chain
+		}
+		checkRevoked(a, chain, revoked, rep)
+		checkExpiry(a, chain, rep)
+
+		base, target := envelope.RequiredCap(a)
+		if base != "" && !identity.CapAllowedTarget(sg.Grant.Caps, base, target) {
+			detail := "action requires capability " + base
+			if target != "" {
+				detail += fmt.Sprintf(" on %q", target)
+			}
+			rep.add(Finding{Seq: a.Seq, Agent: a.AgentID, Rule: RuleCapabilityDenied, Detail: detail})
 		}
 
 		if a.Kind == envelope.KindWrite {
 			checkArtifact(a, objs, rep)
 		}
+	}
+}
+
+// grantChain returns the grants from a trusted agent up to the root, both
+// included. trust is what guarantees that the walk ends
+func grantChain(id string, byID map[string]identity.SignedGrant) []identity.Grant {
+	var chain []identity.Grant
+	for {
+		g := byID[id].Grant
+		chain = append(chain, g)
+		if id == identity.RootID {
+			return chain
+		}
+		id = g.ParentID
+	}
+}
+
+// checkRevoked reports an entry made after the agent, or anyone its authority
+// comes from, was revoked
+func checkRevoked(a envelope.Action, chain []identity.Grant, revoked map[string]uint64, rep *Report) {
+	for _, g := range chain {
+		if after, ok := revoked[g.AgentID]; ok && a.Seq > after {
+			rep.add(Finding{Seq: a.Seq, Agent: a.AgentID, Rule: RuleAgentRevoked,
+				Detail: "authority of " + g.AgentID + " was revoked after sequence " + itoa(after)})
+			return
+		}
+	}
+}
+
+// checkExpiry reports an entry made after any grant in the chain ran out. a
+// child can be issued an expiry later than its parent's, so its own grant is
+// not enough to look at
+func checkExpiry(a envelope.Action, chain []identity.Grant, rep *Report) {
+	for _, g := range chain {
+		if g.ExpiresAt == "" {
+			continue
+		}
+		detail := ""
+		if a.Timestamp == "" {
+			detail = "grant of " + g.AgentID + " expires and the entry has no timestamp"
+		} else if expired, err := identity.GrantExpired(g, a.Timestamp); err != nil {
+			detail = "grant of " + g.AgentID + ": " + err.Error()
+		} else if expired {
+			detail = "grant of " + g.AgentID + " expired at " + g.ExpiresAt
+		} else {
+			continue
+		}
+		rep.add(Finding{Seq: a.Seq, Agent: a.AgentID, Rule: RuleGrantExpired, Detail: detail})
+		return
 	}
 }
 
@@ -256,22 +387,6 @@ func checkArtifact(a envelope.Action, objs *cas.Store, rep *Report) {
 	if cas.Digest(content) != a.Digest {
 		rep.add(Finding{Seq: a.Seq, Agent: a.AgentID, Rule: RuleContentMismatch,
 			Detail: "stored object does not hash to the signed digest"})
-	}
-}
-
-// requiredCap maps an action onto the capability it needs. keeping this in one
-// function means the policy is auditable in one place rather than scattered
-func requiredCap(a envelope.Action) string {
-	switch a.Kind {
-	case envelope.KindWrite:
-		return "fs.write"
-	case envelope.KindToolCall:
-		if a.Tool == "" {
-			return ""
-		}
-		return "tool." + a.Tool
-	default:
-		return ""
 	}
 }
 

@@ -25,6 +25,8 @@ var (
 	ErrInclusion           = errors.New("checkpoint: entry is not in the checkpointed ledger")
 	ErrGrantChain          = errors.New("checkpoint: grant chain does not reach the trusted root")
 	ErrEntrySignature      = errors.New("checkpoint: entry was not signed by the agent it names")
+	ErrGrantExpired        = errors.New("checkpoint: grant expired")
+	ErrCapabilityDenied    = errors.New("checkpoint: action outside agent capability")
 )
 
 // ProofBundle is everything needed to check one entry offline, given only the
@@ -111,9 +113,10 @@ func grantChain(agentID string, grants []identity.SignedGrant) ([]identity.Signe
 //
 // a nil error means the entry was in the ledger the supervisor checkpointed,
 // at the position it claims, signed by an agent whose authority traces to the
-// supervisor. it does not mean the action was within that agent's
-// capabilities, or that an artifact matches the entry's digest: the first is
-// policy that lives in the verify package, and the second needs the content
+// supervisor, had not expired and covered the action. it does not mean the
+// agent was never revoked, or that an artifact matches the entry's digest: the
+// first needs the revocation log and the second needs the content, and a bundle
+// carries neither
 func VerifyProofBundle(b ProofBundle, rootPubKey string) error {
 	if b.Version != BundleVersion {
 		return fmt.Errorf("%w: %q", ErrBundleVersion, b.Version)
@@ -143,6 +146,36 @@ func VerifyProofBundle(b ProofBundle, rootPubKey string) error {
 	}
 	if !b.Entry.VerifySignature(pub) {
 		return fmt.Errorf("%w: signature does not verify", ErrEntrySignature)
+	}
+	return verifyAuthority(b.GrantChain, b.Entry.Action)
+}
+
+// verifyAuthority checks that the chain still held when the action was taken
+// and that the acting agent's own grant covers it. the chain and the action
+// must already be authenticated
+func verifyAuthority(chain []identity.SignedGrant, a envelope.Action) error {
+	// a child may be issued an expiry later than its parent's, so every grant
+	// up to the root has to be live, not just the agent's own
+	for _, sg := range chain {
+		g := sg.Grant
+		if g.ExpiresAt == "" {
+			continue
+		}
+		if a.Timestamp == "" {
+			return fmt.Errorf("%w: grant of %q expires and the entry has no timestamp", ErrGrantExpired, g.AgentID)
+		}
+		expired, err := identity.GrantExpired(g, a.Timestamp)
+		if err != nil {
+			return fmt.Errorf("%w: grant of %q: %v", ErrGrantExpired, g.AgentID, err)
+		}
+		if expired {
+			return fmt.Errorf("%w: grant of %q ended at %s, entry is from %s", ErrGrantExpired, g.AgentID, g.ExpiresAt, a.Timestamp)
+		}
+	}
+
+	base, target := envelope.RequiredCap(a)
+	if base != "" && !identity.CapAllowedTarget(chain[0].Grant.Caps, base, target) {
+		return fmt.Errorf("%w: %q may not use %s on %q", ErrCapabilityDenied, a.AgentID, base, target)
 	}
 	return nil
 }
