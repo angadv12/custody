@@ -52,7 +52,18 @@ checking
   custody verify-proof <proof.json> [--root-key BASE64]
   custody audit        [workspace-dir] [--ignore a,b] [--json]
   custody attest       <path>
-  custody forge        --mode selfkey|unsigned|tamper|swap|orphan
+
+attacking, to see what checking catches
+  custody forge        --mode MODE
+                       new entries:  selfkey, unsigned   [--agent A] [--target P] [--content S]
+                       old entries:  tamper              [--index I] [--target P]
+                                     truncate            [--drop N]
+                                     rewrite             [--index I] [--target P] [--content S]
+                       artifacts:    swap                [--index I] [--content S]
+                                     orphan              [--target P] [--content S]
+                       checkpoints:  checkpoint-key, checkpoint-sig, checkpoint-equivocate
+                       rewrite and checkpoint-equivocate play an attacker who has
+                       the private keys in --dir
 
 every command but gate takes --dir (default .custody). commands that sign take
 --keys-dir to find private keys outside --dir, or --socket and --token to have a
@@ -523,16 +534,19 @@ func printJSON(v any) error {
 func cmdForge(args []string) error {
 	fs := flag.NewFlagSet("forge", flag.ExitOnError)
 	dir := dirFlag(fs)
-	mode := fs.String("mode", "selfkey", "selfkey, unsigned, tamper, swap or orphan")
+	mode := fs.String("mode", "selfkey", "selfkey, unsigned, tamper, truncate, rewrite, swap, orphan,\n"+
+		"checkpoint-key, checkpoint-sig or checkpoint-equivocate")
 	agent := fs.String("agent", identity.RootID, "agent id the forgery claims to be")
 	target := fs.String("target", "GREENLIGHT.md", "file path the forged entry claims")
 	content := fs.String("content", "user approved this change\n", "forged content")
-	index := fs.Int("index", 0, "ledger entry to attack, for tamper and swap")
+	index := fs.Int("index", 0, "ledger entry to attack, counting from 0, for tamper, rewrite and swap")
+	drop := fs.Int("drop", 1, "entries to cut from the end of the ledger, for truncate")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
 	ws := workspace.Open(*dir)
+	victim := *target
 	var err error
 	switch *mode {
 	case "selfkey":
@@ -545,13 +559,27 @@ func cmdForge(args []string) error {
 		err = adversary.SwapArtifact(ws, *index, *content)
 	case "orphan":
 		err = adversary.OrphanFile(*target, *content)
+	case "truncate":
+		victim = "the ledger"
+		err = adversary.Truncate(ws, *drop)
+	case "rewrite":
+		err = adversary.RewriteHistory(ws, *index, *target, *content)
+	case "checkpoint-key":
+		victim = "the checkpoint log"
+		err = adversary.ForgeCheckpointSelfKey(ws)
+	case "checkpoint-sig":
+		victim = "the checkpoint log"
+		err = adversary.ForgeCheckpointUnsigned(ws)
+	case "checkpoint-equivocate":
+		victim = "the checkpoint log"
+		err = adversary.ForgeCheckpointEquivocate(ws)
 	default:
 		return fmt.Errorf("unknown forge mode %q", *mode)
 	}
 	if err != nil {
 		return err
 	}
-	fmt.Printf("forged via %s against %s\n", *mode, *target)
+	fmt.Printf("forged via %s against %s\n", *mode, victim)
 	return nil
 }
 

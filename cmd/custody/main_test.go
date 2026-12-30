@@ -249,6 +249,54 @@ func TestWitnessCatchesTruncation(t *testing.T) {
 	c.want(1, argv("verify", "--checkpoint", witness+".missing"), "witness")
 }
 
+func TestForgeAgainstCheckpoints(t *testing.T) {
+	for _, tc := range []struct {
+		mode  string
+		flags []string
+		rules []string
+	}{
+		{"truncate", nil, []string{verify.RuleCheckpointTruncation, "the ledger has 2"}},
+		{"truncate", argv("--drop", "2"), []string{verify.RuleCheckpointTruncation, "the ledger has 1"}},
+		{"rewrite", argv("--index", "1", "--target", "b.md", "--content", "b"),
+			[]string{verify.RuleCheckpointRootMismatch, verify.RuleCheckpointHeadMismatch}},
+		{"checkpoint-key", nil, []string{verify.RuleCheckpointKeyMismatch}},
+		{"checkpoint-sig", nil, []string{verify.RuleCheckpointBadSignature}},
+		{"checkpoint-equivocate", nil, []string{verify.RuleCheckpointInconsistent}},
+	} {
+		t.Run(strings.Join(append([]string{tc.mode}, tc.flags...), " "), func(t *testing.T) {
+			c := cli{t: t, dir: t.TempDir()}
+			witness := filepath.Join(t.TempDir(), "witness.json")
+			c.want(0, argv("init"))
+			for _, s := range []string{"one", "two", "three"} {
+				c.want(0, argv("record", "--agent", "supervisor", "--target", s, "--content", s))
+			}
+			c.want(0, argv("checkpoint", "--out", witness), "tree_size 3")
+			c.want(0, argv("verify", "--checkpoint", witness), "OK:")
+
+			c.want(0, append(argv("forge", "--mode", tc.mode), tc.flags...), "forged via "+tc.mode)
+			r := c.want(2, argv("verify", "--checkpoint", witness), tc.rules...)
+			// a cut or a re-signed history is flawless apart from the checkpoint
+			if strings.Contains(r.out, " entry.") {
+				t.Errorf("the ledger gave the forgery away without a checkpoint\n%s", r.out)
+			}
+
+			if tc.mode == "truncate" || tc.mode == "rewrite" {
+				if err := os.Remove(filepath.Join(c.dir, ".custody", "checkpoints.jsonl")); err != nil {
+					t.Fatal(err)
+				}
+				c.want(0, argv("verify"), "OK:")
+				c.want(2, argv("verify", "--checkpoint", witness), tc.rules...)
+			}
+		})
+	}
+
+	c := cli{t: t, dir: t.TempDir()}
+	c.want(0, argv("init"))
+	c.want(1, argv("forge", "--mode", "truncate"), "out of range")
+	c.want(1, argv("forge", "--mode", "checkpoint-equivocate"), "no earlier checkpoint")
+	c.want(1, argv("forge", "--mode", "nonsense"), "unknown forge mode")
+}
+
 func TestForgedEntriesNeverAttest(t *testing.T) {
 	for _, mode := range []string{"selfkey", "unsigned"} {
 		t.Run(mode, func(t *testing.T) {
