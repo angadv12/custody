@@ -7,6 +7,7 @@ package recorder
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/angadv12/custody/internal/cas"
@@ -15,11 +16,16 @@ import (
 	"github.com/angadv12/custody/internal/ledger"
 )
 
-// Recorder binds the three stores of one workspace
+// Recorder binds the three stores of one workspace. it is safe for concurrent
+// use, but only through one shared Recorder: the lock does not reach another
+// Recorder or another process on the same ledger, where two writers can still
+// read the same head and fork the chain
 type Recorder struct {
 	IDs *identity.Store
 	Log *ledger.Ledger
 	CAS *cas.Store
+
+	mu sync.Mutex // held for all of Append
 }
 
 // Now is the clock, swappable so tests and replays are deterministic
@@ -28,6 +34,11 @@ var Now = func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 // Append stores any content, links to the current chain head and signs the
 // action with the acting agent's key
 func (r *Recorder) Append(agentID, kind, tool, target string, body []byte) (envelope.Envelope, error) {
+	// reading the head, signing over it and appending must be one step, or two
+	// callers sign the same sequence number
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	priv, err := r.IDs.LoadPrivate(agentID)
 	if err != nil {
 		return envelope.Envelope{}, fmt.Errorf("no signing key for %q: %w", agentID, err)

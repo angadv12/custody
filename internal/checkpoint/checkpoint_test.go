@@ -504,3 +504,93 @@ func BenchmarkVerifyProofBundle10000(b *testing.B) {
 		}
 	}
 }
+
+// reissue replaces an agent's grant with an edited one signed by its real
+// parent, so only the edited term can make a bundle fail
+func (f *fixture) reissue(id string, edit func(*identity.Grant)) {
+	for i, sg := range f.grants {
+		if sg.Grant.AgentID == id {
+			g := sg.Grant
+			edit(&g)
+			issuer := g.ParentID
+			if issuer == "" {
+				issuer = id
+			}
+			f.grants[i] = signGrant(g, f.keys[issuer])
+		}
+	}
+}
+
+func (f *fixture) act(a envelope.Action) {
+	a.Seq, a.PrevHash = uint64(len(f.entries)+1), envelope.GenesisHash
+	if n := len(f.entries); n > 0 {
+		a.PrevHash = f.entries[n-1].Hash()
+	}
+	f.entries = append(f.entries, envelope.Sign(a, f.keys[a.AgentID]))
+}
+
+// everything about these bundles is genuine: the supervisor checkpointed an
+// entry the agent really signed and had no right to make
+func TestBundleRejectsActionOutsideCapability(t *testing.T) {
+	cases := []struct {
+		name   string
+		caps   []string
+		action envelope.Action
+		want   error
+	}{
+		{"write without fs.write", []string{"tool.Read"}, envelope.Action{Kind: envelope.KindWrite, Target: "a.md"}, checkpoint.ErrCapabilityDenied},
+		{"write inside scope", []string{"fs.write:src/**"}, envelope.Action{Kind: envelope.KindWrite, Target: "src/a.go"}, nil},
+		{"write outside scope", []string{"fs.write:src/**"}, envelope.Action{Kind: envelope.KindWrite, Target: "etc/a"}, checkpoint.ErrCapabilityDenied},
+		{"traversal out of scope", []string{"fs.write:src/**"}, envelope.Action{Kind: envelope.KindWrite, Target: "src/../etc/a"}, checkpoint.ErrCapabilityDenied},
+		{"scoped write with no target", []string{"fs.write:src/**"}, envelope.Action{Kind: envelope.KindWrite}, checkpoint.ErrCapabilityDenied},
+		{"granted tool", []string{"tool.Read"}, envelope.Action{Kind: envelope.KindToolCall, Tool: "Read"}, nil},
+		{"other tool", []string{"tool.Read"}, envelope.Action{Kind: envelope.KindToolCall, Tool: "Bash"}, checkpoint.ErrCapabilityDenied},
+		{"no capability needed", nil, envelope.Action{Kind: envelope.KindToolCall}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, 0)
+			f.issue(t, "agent", identity.RootID, c.caps...)
+			c.action.AgentID, c.action.Timestamp = "agent", issuedAt
+			f.act(c.action)
+			if err := checkpoint.VerifyProofBundle(f.bundle(t, 1, f.mint(t)), f.rootPub()); !errors.Is(err, c.want) {
+				t.Fatalf("got %v, want %v", err, c.want)
+			}
+		})
+	}
+}
+
+func TestBundleRejectsExpiredGrant(t *testing.T) {
+	const at = "2026-08-15T12:00:00Z"
+	const before, later = "2026-08-15T11:59:59Z", "2026-08-16T00:00:00Z"
+	cases := []struct {
+		name    string
+		expires map[string]string
+		stamp   string
+		want    error
+	}{
+		{"live", map[string]string{"subworker": later, "worker": later, identity.RootID: later}, at, nil},
+		{"at the instant of expiry", map[string]string{"subworker": at}, at, nil},
+		{"own grant", map[string]string{"subworker": before}, at, checkpoint.ErrGrantExpired},
+		{"parent grant", map[string]string{"worker": before}, at, checkpoint.ErrGrantExpired},
+		{"child outlives parent", map[string]string{"subworker": later, "worker": before}, at, checkpoint.ErrGrantExpired},
+		{"root grant", map[string]string{identity.RootID: before}, at, checkpoint.ErrGrantExpired},
+		{"no timestamp", map[string]string{"subworker": later}, "", checkpoint.ErrGrantExpired},
+		{"no timestamp, parent expires", map[string]string{"worker": later}, "", checkpoint.ErrGrantExpired},
+		{"no timestamp, nothing expires", nil, "", nil},
+		{"unreadable timestamp", map[string]string{"subworker": later}, "yesterday", checkpoint.ErrGrantExpired},
+		{"unreadable expiry", map[string]string{"worker": "someday"}, at, checkpoint.ErrGrantExpired},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t, 0)
+			for id, exp := range c.expires {
+				f.reissue(id, func(g *identity.Grant) { g.ExpiresAt = exp })
+			}
+			f.act(envelope.Action{AgentID: "subworker", Kind: envelope.KindWrite, Target: "a.md", Timestamp: c.stamp})
+			if err := checkpoint.VerifyProofBundle(f.bundle(t, 1, f.mint(t)), f.rootPub()); !errors.Is(err, c.want) {
+				t.Fatalf("got %v, want %v", err, c.want)
+			}
+		})
+	}
+}
