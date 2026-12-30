@@ -357,7 +357,7 @@ func (p *shellParser) parse() {
 				p.i++
 			}
 			p.endCommand(true)
-		case p.peek("((") && !p.inWord && len(p.cmd.words) == 0 && isArithmetic(p.src[p.i:]):
+		case p.peek("((") && !p.inWord && len(p.cmd.words) == 0 && p.isArith(p.src[p.i:]):
 			p.i += 2
 			p.arithmetic()
 			p.cur, p.inWord = nil, false
@@ -402,20 +402,22 @@ func (p *shellParser) parse() {
 	p.endCommand(false)
 }
 
-// isArithmetic tells (( )) from a subshell that starts with a subshell
-func isArithmetic(s string) bool {
+// isArithmetic tells (( )) from a subshell that starts with a subshell.
+// it returns whether s starts an arithmetic block and how many bytes it scanned
+func isArithmetic(s string) (bool, int) {
 	depth := 0
-	for i := 0; i < min(len(s), maxLookahead); i++ {
+	n := min(len(s), maxLookahead)
+	for i := 0; i < n; i++ {
 		switch s[i] {
 		case '(':
 			depth++
 		case ')':
 			if depth--; depth == 1 {
-				return strings.HasPrefix(s[i+1:], ")")
+				return strings.HasPrefix(s[i+1:], ")"), i + 1
 			}
 		}
 	}
-	return false
+	return false, n
 }
 
 // arithmetic consumes an expression up to its )). > is a comparison in there,
@@ -483,10 +485,18 @@ func (p *shellParser) expandUntil(end byte) {
 	}
 }
 
+func (p *shellParser) isArith(s string) bool {
+	ok, scanned := isArithmetic(s)
+	if !ok {
+		p.a.spend(scanned)
+	}
+	return ok
+}
+
 func (p *shellParser) dollar(quoted bool) {
 	rest := p.src[p.i+1:]
 	switch {
-	case strings.HasPrefix(rest, "((") && isArithmetic(rest):
+	case strings.HasPrefix(rest, "((") && p.isArith(rest):
 		p.i += 3
 		p.literal("$((")
 		p.arithmetic()
