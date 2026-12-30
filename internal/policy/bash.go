@@ -151,6 +151,7 @@ func (a *analysis) spend(n int) bool {
 }
 
 func (a *analysis) giveUp() {
+	a.budget = -1
 	if a.first("opaque", "") {
 		a.writes = append(a.writes, bashWrite{how: "a command too large or too nested to read", unread: true})
 	}
@@ -652,6 +653,9 @@ func (p *shellParser) substitution(as string) {
 	sub.parse()
 	p.a.depth--
 	p.i = min(sub.i, len(p.src))
+	if p.a.budget < 0 {
+		return
+	}
 
 	text := p.src[start:p.i]
 	p.a.spend(len(text))
