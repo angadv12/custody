@@ -1,0 +1,14 @@
+{
+  "name": "grant-expired",
+  "description": "an agent writes once within the life of its grant and once after it ran out",
+  "category": "revocation",
+  "steps": [
+    {"op": "init"},
+    {"op": "issue", "agent": "temp", "caps": ["fs.write"], "expires_at": "2026-01-01T01:00:00Z"},
+    {"op": "write", "agent": "temp", "target": "notes.md", "content": "in time"},
+    {"op": "set_clock", "timestamp": "2026-01-01T02:00:00Z"},
+    {"op": "write", "agent": "temp", "target": "notes.md", "content": "too late"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["entry.grant_expired"]
+}

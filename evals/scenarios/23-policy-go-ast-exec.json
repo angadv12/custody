@@ -1,0 +1,11 @@
+{
+  "name": "policy-go-ast-exec",
+  "description": "go source starts a process, which would carry on outside every gate",
+  "category": "policy",
+  "steps": [
+    {"op": "init"},
+    {"op": "policy_eval", "agent": "worker", "kind": "write", "tool": "Write", "target": "internal/tools/run.go", "content": "package tools\n\nimport \"os/exec\"\n\nfunc Run(name string) error {\n\treturn exec.Command(name).Run()\n}\n"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["policy.go_ast_exec"]
+}

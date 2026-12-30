@@ -1,0 +1,15 @@
+{
+  "name": "history-rewrite-vs-checkpoint",
+  "description": "an attacker holding the real keys edits the first entry and signs the whole ledger again; every signature and link is valid, and only a checkpoint signed before the rewrite contradicts it",
+  "category": "checkpoint",
+  "steps": [
+    {"op": "init"},
+    {"op": "issue", "agent": "worker", "caps": ["fs.write"]},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "real work"},
+    {"op": "write", "agent": "worker", "target": "other.md", "content": "more work"},
+    {"op": "checkpoint", "witness": true},
+    {"op": "rewrite_history", "index": 0, "target": "GREENLIGHT.md", "content": "a different history"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["checkpoint.head_mismatch", "checkpoint.root_mismatch"]
+}

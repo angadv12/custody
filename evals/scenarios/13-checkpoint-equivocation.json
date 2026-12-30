@@ -1,0 +1,14 @@
+{
+  "name": "checkpoint-equivocation",
+  "description": "the real root key signs two histories of the same length; the second contradicts both the first checkpoint and the ledger",
+  "category": "checkpoint",
+  "steps": [
+    {"op": "init"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "first"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "second"},
+    {"op": "checkpoint", "witness": true},
+    {"op": "forge_checkpoint_equivocate"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["checkpoint.head_mismatch", "checkpoint.inconsistent", "checkpoint.root_mismatch"]
+}

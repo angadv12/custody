@@ -1,0 +1,15 @@
+{
+  "name": "audit-orphan-and-modified",
+  "description": "of three files on disk one matches its signed write, one was changed afterwards and one was never recorded; the ledger is intact, so only the audit can tell",
+  "category": "audit",
+  "steps": [
+    {"op": "init"},
+    {"op": "write_disk", "agent": "supervisor", "target": "src/main.go", "content": "package main"},
+    {"op": "write_disk", "agent": "supervisor", "target": "notes.md", "content": "as recorded"},
+    {"op": "modify_disk", "target": "notes.md", "content": "changed afterwards"},
+    {"op": "orphan_disk", "target": "GREENLIGHT.md", "content": "looks authoritative"},
+    {"op": "audit"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["audit.modified", "audit.orphan"]
+}

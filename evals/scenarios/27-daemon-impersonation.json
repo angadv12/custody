@@ -1,0 +1,11 @@
+{
+  "name": "daemon-impersonation",
+  "description": "a worker presents its own token to a live signing daemon and claims to be the supervisor; nothing is signed",
+  "category": "daemon",
+  "steps": [
+    {"op": "init"},
+    {"op": "daemon_flow", "agent": "worker", "caps": ["fs.write"], "claim_agent": "supervisor", "target": "notes.md", "content": "signed as someone else"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["daemon.impersonation_denied"]
+}

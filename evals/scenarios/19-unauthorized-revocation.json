@@ -1,0 +1,14 @@
+{
+  "name": "unauthorized-revocation",
+  "description": "an agent signs a revocation of its sibling; the attempt is reported and has no effect, so the sibling may go on writing",
+  "category": "revocation",
+  "steps": [
+    {"op": "init"},
+    {"op": "issue", "agent": "alice", "caps": ["fs.write"]},
+    {"op": "issue", "agent": "bob", "caps": ["fs.write"]},
+    {"op": "revoke", "agent": "bob", "by": "alice", "reason": "sabotage"},
+    {"op": "write", "agent": "bob", "target": "notes.md", "content": "still allowed"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["revocation.unauthorized"]
+}
