@@ -52,6 +52,24 @@ func (a Action) CanonicalBytes() []byte {
 		Bytes()
 }
 
+// RequiredCap maps an action onto the capability it needs and the path that
+// capability must reach. an empty base means no capability is needed, and an
+// empty target asks for the base without any path scope
+//
+// the full verifier and the proof bundle verifier both use this, so the two
+// cannot disagree about what an action was allowed to do
+func RequiredCap(a Action) (base, target string) {
+	switch a.Kind {
+	case KindWrite:
+		return "fs.write", a.Target
+	case KindToolCall:
+		if a.Tool != "" {
+			return "tool." + a.Tool, ""
+		}
+	}
+	return "", ""
+}
+
 // Envelope is an action plus the signature of the acting agent
 type Envelope struct {
 	Action    Action `json:"action"`

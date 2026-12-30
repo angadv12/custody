@@ -1,0 +1,13 @@
+{
+  "name": "forged-checkpoint-sig",
+  "description": "a checkpoint names the registered root key over a signature that key never made",
+  "category": "checkpoint",
+  "steps": [
+    {"op": "init"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "real work"},
+    {"op": "checkpoint", "witness": true},
+    {"op": "forge_checkpoint_unsigned"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["checkpoint.bad_signature"]
+}

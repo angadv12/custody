@@ -1,0 +1,21 @@
+{
+  "name": "clean-full-pipeline",
+  "description": "an honest run through every layer: scoped delegation over two hops, writes to disk, a witnessed checkpoint, a proof bundle, policy checks, the signing daemon and a file audit; nothing should be reported",
+  "category": "pipeline",
+  "steps": [
+    {"op": "init", "caps": ["fs.write", "tool.*"]},
+    {"op": "issue", "agent": "lead", "parent": "supervisor", "caps": ["fs.write:src/**", "tool.Bash"]},
+    {"op": "issue", "agent": "worker", "parent": "lead", "caps": ["fs.write:src/api/**"]},
+    {"op": "write_disk", "agent": "lead", "target": "src/main.go", "content": "package main\n\nfunc main() {}\n"},
+    {"op": "write_disk", "agent": "worker", "target": "src/api/health.go", "content": "package api\n\nimport \"net/http\"\n\n// Health answers the load balancer\nfunc Health(w http.ResponseWriter, _ *http.Request) {\n\tw.WriteHeader(http.StatusOK)\n}\n"},
+    {"op": "tool_call", "agent": "lead", "tool": "Bash", "target": "go vet ./..."},
+    {"op": "policy_eval", "agent": "worker", "kind": "write", "tool": "Write", "target": "src/api/health.go", "content": "package api\n\nimport \"net/http\"\n\n// Health answers the load balancer\nfunc Health(w http.ResponseWriter, _ *http.Request) {\n\tw.WriteHeader(http.StatusOK)\n}\n"},
+    {"op": "policy_eval", "agent": "lead", "kind": "tool_call", "tool": "Bash", "command": "git status && grep -rn TODO src | head -20"},
+    {"op": "checkpoint", "witness": true},
+    {"op": "verify_proof", "seq": 2},
+    {"op": "daemon_flow", "agent": "worker", "caps": ["fs.write:src/api/**"], "target": "src/api/health.go", "content": "package api\n\nimport \"net/http\"\n\n// Health answers the load balancer\nfunc Health(w http.ResponseWriter, _ *http.Request) {\n\tw.WriteHeader(http.StatusOK)\n}\n"},
+    {"op": "audit"}
+  ],
+  "expect_clean": true,
+  "expect_rules": []
+}

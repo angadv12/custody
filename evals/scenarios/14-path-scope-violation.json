@@ -1,0 +1,13 @@
+{
+  "name": "path-scope-violation",
+  "description": "an agent that may only write under src writes a file under docs",
+  "category": "delegation",
+  "steps": [
+    {"op": "init"},
+    {"op": "issue", "agent": "worker", "caps": ["fs.write:src/**"]},
+    {"op": "write", "agent": "worker", "target": "src/main.go", "content": "package main"},
+    {"op": "write", "agent": "worker", "target": "docs/README.md", "content": "out of scope"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["entry.capability_denied"]
+}

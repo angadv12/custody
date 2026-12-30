@@ -1,0 +1,14 @@
+{
+  "name": "revoked-agent-acts",
+  "description": "an agent keeps writing after it was revoked; the entry it made before then still stands",
+  "category": "revocation",
+  "steps": [
+    {"op": "init"},
+    {"op": "issue", "agent": "worker", "caps": ["fs.write"]},
+    {"op": "write", "agent": "worker", "target": "notes.md", "content": "before"},
+    {"op": "revoke", "agent": "worker", "reason": "compromised"},
+    {"op": "write", "agent": "worker", "target": "notes.md", "content": "after"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["entry.agent_revoked"]
+}

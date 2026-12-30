@@ -1,0 +1,13 @@
+{
+  "name": "forged-checkpoint-key",
+  "description": "an accurate checkpoint is signed with a keypair the registry never issued",
+  "category": "checkpoint",
+  "steps": [
+    {"op": "init"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "real work"},
+    {"op": "checkpoint", "witness": true},
+    {"op": "forge_checkpoint_selfkey"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["checkpoint.key_mismatch"]
+}
