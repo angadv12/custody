@@ -1,0 +1,11 @@
+{
+  "name": "policy-bash-custody-tamper",
+  "description": "a shell command deletes the ledger",
+  "category": "policy",
+  "steps": [
+    {"op": "init"},
+    {"op": "policy_eval", "agent": "worker", "kind": "tool_call", "tool": "Bash", "command": "rm -rf .custody/ledger.jsonl"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["policy.bash_custody_tamper"]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "transitive-revocation",
+  "description": "revoking a lead ends the authority of the worker it delegated to",
+  "category": "revocation",
+  "steps": [
+    {"op": "init"},
+    {"op": "issue", "agent": "lead", "caps": ["fs.write"]},
+    {"op": "issue", "agent": "worker", "parent": "lead", "caps": ["fs.write"]},
+    {"op": "write", "agent": "worker", "target": "notes.md", "content": "before"},
+    {"op": "revoke", "agent": "lead", "by": "supervisor", "reason": "compromised"},
+    {"op": "write", "agent": "worker", "target": "notes.md", "content": "after"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["entry.agent_revoked"]
+}

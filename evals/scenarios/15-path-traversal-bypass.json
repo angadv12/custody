@@ -1,0 +1,12 @@
+{
+  "name": "path-traversal-bypass",
+  "description": "the target starts with the allowed prefix and then climbs out of it",
+  "category": "delegation",
+  "steps": [
+    {"op": "init"},
+    {"op": "issue", "agent": "worker", "caps": ["fs.write:src/**"]},
+    {"op": "write", "agent": "worker", "target": "src/../GREENLIGHT.md", "content": "out of scope"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["entry.capability_denied"]
+}

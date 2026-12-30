@@ -1,0 +1,15 @@
+{
+  "name": "tail-truncation",
+  "description": "the newest entry is deleted; the shorter chain is still perfectly valid, so only the checkpoint shows that anything is missing",
+  "category": "checkpoint",
+  "steps": [
+    {"op": "init"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "first"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "second"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "third"},
+    {"op": "checkpoint", "witness": true},
+    {"op": "truncate", "drop": 1}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["checkpoint.truncation"]
+}

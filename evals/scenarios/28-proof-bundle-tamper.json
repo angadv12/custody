@@ -1,0 +1,15 @@
+{
+  "name": "proof-bundle-tamper",
+  "description": "one sibling hash in a standalone proof bundle is changed on its way to the auditor; the workspace itself is clean",
+  "category": "proof",
+  "steps": [
+    {"op": "init"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "first"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "second"},
+    {"op": "write", "agent": "supervisor", "target": "notes.md", "content": "third"},
+    {"op": "checkpoint", "witness": true},
+    {"op": "verify_proof", "seq": 2, "tamper_proof": "hash"}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["proof.inclusion_failed"]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "path-scope-escalation",
+  "description": "a parent confined to src issues a child that may write under docs",
+  "category": "delegation",
+  "steps": [
+    {"op": "init"},
+    {"op": "issue", "agent": "lead", "caps": ["fs.write:src/**"]},
+    {"op": "issue", "agent": "worker", "parent": "lead", "caps": ["fs.write:docs/**"]}
+  ],
+  "expect_clean": false,
+  "expect_rules": ["grant.caps_escalation"]
+}
